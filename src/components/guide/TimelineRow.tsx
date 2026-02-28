@@ -1,10 +1,6 @@
-import {
-  CHANNEL_COLUMN_WIDTH,
-  ROW_HEIGHT,
-  SLOT_WIDTH,
-} from '@/constants'
-import { ProgramBlock } from './ProgramBlock'
-import type { TimelineRowProps } from './types'
+import { CHANNEL_COLUMN_WIDTH, ROW_HEIGHT, SLOT_WIDTH } from "@/constants";
+import { ProgramBlock } from "./ProgramBlock";
+import type { TimelineRowProps } from "./types";
 
 export function TimelineRow({
   channelId,
@@ -15,9 +11,9 @@ export function TimelineRow({
   timeSlotCount,
   focusState,
 }: TimelineRowProps) {
-  const isFocusedRow = focusState.channelIndex === channelIndex
+  const isFocusedRow = focusState.channelIndex === channelIndex;
   return (
-    <div className="flex shrink-0 border-b border-slate-700" style={{ height: ROW_HEIGHT }}>
+    <div className="flex shrink-0" style={{ height: ROW_HEIGHT }}>
       <div
         className="shrink-0 flex items-center px-3 bg-slate-800 border-r border-slate-700 font-medium sticky left-0 z-30"
         style={{ width: CHANNEL_COLUMN_WIDTH }}
@@ -39,5 +35,5 @@ export function TimelineRow({
         ))}
       </div>
     </div>
-  )
+  );
 }

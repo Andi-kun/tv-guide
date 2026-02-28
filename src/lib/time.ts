@@ -12,7 +12,7 @@ export function getStartOfCurrentHour(): number {
 
 export function formatTime(ts: number): string {
   const d = new Date(ts);
-  return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 }
 
 export { ONE_HOUR_MS };

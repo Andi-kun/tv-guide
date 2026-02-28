@@ -1,5 +1,5 @@
-import { useEffect, useState, useRef, useCallback } from 'react'
 import type { Program } from '@/api/epg'
+import { useEffect, useState, useRef, useCallback } from 'react'
 
 export type FocusState = {
   channelIndex: number
@@ -13,10 +13,6 @@ export type ScrollTarget = {
   program: Program
 }
 
-/**
- * Find the program index whose time range contains `timeCursor`.
- * Falls back to the closest program if none contains it exactly.
- */
 function findProgramAtTime(programs: Program[], timeCursor: number): number {
   if (programs.length === 0) return 0
   for (let i = 0; i < programs.length; i++) {
@@ -38,7 +34,11 @@ function findProgramAtTime(programs: Program[], timeCursor: number): number {
 export function useGridFocus(
   channels: string[],
   programsByChannel: Record<string, Program[]>,
-  onScroll: (target: ScrollTarget) => void
+  onScroll: (target: ScrollTarget) => void,
+  onExpandLeft: () => void,
+  onExpandRight: () => void,
+  canExpandLeft: boolean,
+  canExpandRight: boolean,
 ) {
   const [focus, setFocus] = useState<FocusState>({
     channelIndex: 0,
@@ -51,14 +51,19 @@ export function useGridFocus(
   channelsRef.current = channels
   const programsRef = useRef(programsByChannel)
   programsRef.current = programsByChannel
+  const expandLeftRef = useRef(onExpandLeft)
+  expandLeftRef.current = onExpandLeft
+  const expandRightRef = useRef(onExpandRight)
+  expandRightRef.current = onExpandRight
+  const canExpandLeftRef = useRef(canExpandLeft)
+  canExpandLeftRef.current = canExpandLeft
+  const canExpandRightRef = useRef(canExpandRight)
+  canExpandRightRef.current = canExpandRight
 
-  const getPrograms = useCallback(
-    (chIdx: number) => {
-      const chId = channelsRef.current[chIdx]
-      return chId ? (programsRef.current[chId] ?? []) : []
-    },
-    []
-  )
+  const getPrograms = useCallback((chIdx: number) => {
+    const chId = channelsRef.current[chIdx]
+    return chId ? (programsRef.current[chId] ?? []) : []
+  }, [])
 
   useEffect(() => {
     if (channels.length === 0) return
@@ -69,24 +74,29 @@ export function useGridFocus(
       setFocus(next)
       onScrollRef.current({ channelIndex: 0, program: programs[0] })
     }
-    // Only run on initial data load
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channels.length > 0])
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
-      const channels = channelsRef.current
-      if (channels.length === 0) return
+      const chans = channelsRef.current
+      if (chans.length === 0) return
 
       setFocus((prev) => {
         const programs = getPrograms(prev.channelIndex)
         let next: FocusState
 
+        const PREFETCH_THRESHOLD = 3
+
         switch (e.key) {
           case 'ArrowLeft': {
             e.preventDefault()
-            const newIdx = Math.max(0, prev.programIndex - 1)
+            if (prev.programIndex <= PREFETCH_THRESHOLD && canExpandLeftRef.current) {
+              expandLeftRef.current()
+            }
+            if (prev.programIndex === 0) return prev
+            const newIdx = prev.programIndex - 1
             const p = programs[newIdx]
             if (!p) return prev
             next = { channelIndex: prev.channelIndex, programIndex: newIdx, timeCursor: p.start }
@@ -94,7 +104,11 @@ export function useGridFocus(
           }
           case 'ArrowRight': {
             e.preventDefault()
-            const newIdx = Math.min(programs.length - 1, prev.programIndex + 1)
+            if (prev.programIndex >= programs.length - 1 - PREFETCH_THRESHOLD && canExpandRightRef.current) {
+              expandRightRef.current()
+            }
+            if (prev.programIndex >= programs.length - 1) return prev
+            const newIdx = prev.programIndex + 1
             const p = programs[newIdx]
             if (!p) return prev
             next = { channelIndex: prev.channelIndex, programIndex: newIdx, timeCursor: p.start }
@@ -111,7 +125,7 @@ export function useGridFocus(
           }
           case 'ArrowDown': {
             e.preventDefault()
-            const newCh = Math.min(channels.length - 1, prev.channelIndex + 1)
+            const newCh = Math.min(chans.length - 1, prev.channelIndex + 1)
             if (newCh === prev.channelIndex) return prev
             const newPrograms = getPrograms(newCh)
             const pIdx = findProgramAtTime(newPrograms, prev.timeCursor)
