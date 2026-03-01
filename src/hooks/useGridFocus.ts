@@ -1,10 +1,10 @@
 import type { Program } from '@/api/epg'
-import { useEffect, useState, useRef, useCallback } from 'react'
+import { useEffect, useState, useRef } from 'react'
 
 export type FocusState = {
   channelIndex: number
   programIndex: number
-  /** The "time cursor" — preserved when moving up/down so we land on the right program */
+  /** Preserved when moving up/down so we land on the right program */
   timeCursor: number
 }
 
@@ -12,6 +12,19 @@ export type ScrollTarget = {
   channelIndex: number
   program: Program
 }
+
+type GridFocusOptions = {
+  channels: string[]
+  programsByChannel: Record<string, Program[]>
+  onScroll: (target: ScrollTarget) => void
+  onExpandLeft: () => void
+  onExpandRight: () => void
+  canExpandLeft: boolean
+  canExpandRight: boolean
+}
+
+const ARROW_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'])
+const PREFETCH_THRESHOLD = 3
 
 function findProgramAtTime(programs: Program[], timeCursor: number): number {
   if (programs.length === 0) return 0
@@ -31,121 +44,98 @@ function findProgramAtTime(programs: Program[], timeCursor: number): number {
   return best
 }
 
-export function useGridFocus(
-  channels: string[],
-  programsByChannel: Record<string, Program[]>,
-  onScroll: (target: ScrollTarget) => void,
-  onExpandLeft: () => void,
-  onExpandRight: () => void,
-  canExpandLeft: boolean,
-  canExpandRight: boolean,
-) {
+function getPrograms(opts: GridFocusOptions, chIdx: number): Program[] {
+  const chId = opts.channels[chIdx]
+  return chId ? (opts.programsByChannel[chId] ?? []) : []
+}
+
+export function useGridFocus(options: GridFocusOptions) {
+  const optionsRef = useRef(options)
+  optionsRef.current = options
+
   const [focus, setFocus] = useState<FocusState>({
     channelIndex: 0,
     programIndex: 0,
     timeCursor: 0,
   })
-  const onScrollRef = useRef(onScroll)
-  onScrollRef.current = onScroll
-  const channelsRef = useRef(channels)
-  channelsRef.current = channels
-  const programsRef = useRef(programsByChannel)
-  programsRef.current = programsByChannel
-  const expandLeftRef = useRef(onExpandLeft)
-  expandLeftRef.current = onExpandLeft
-  const expandRightRef = useRef(onExpandRight)
-  expandRightRef.current = onExpandRight
-  const canExpandLeftRef = useRef(canExpandLeft)
-  canExpandLeftRef.current = canExpandLeft
-  const canExpandRightRef = useRef(canExpandRight)
-  canExpandRightRef.current = canExpandRight
+  const focusRef = useRef(focus)
 
-  const getPrograms = useCallback((chIdx: number) => {
-    const chId = channelsRef.current[chIdx]
-    return chId ? (programsRef.current[chId] ?? []) : []
-  }, [])
+  const updateFocus = (next: FocusState) => {
+    focusRef.current = next
+    setFocus(next)
+  }
+
+  const initializedRef = useRef(false)
 
   useEffect(() => {
-    if (channels.length === 0) return
-    const programs = getPrograms(0)
-    if (programs.length > 0) {
-      const timeCursor = programs[0].start
-      const next: FocusState = { channelIndex: 0, programIndex: 0, timeCursor }
-      setFocus(next)
-      onScrollRef.current({ channelIndex: 0, program: programs[0] })
+    const opts = optionsRef.current
+    if (opts.channels.length === 0) return
+
+    if (!initializedRef.current) {
+      initializedRef.current = true
+      const programs = getPrograms(opts, 0)
+      if (programs.length > 0) {
+        const next: FocusState = { channelIndex: 0, programIndex: 0, timeCursor: programs[0].start }
+        updateFocus(next)
+        opts.onScroll({ channelIndex: 0, program: programs[0] })
+      }
+      return
+    }
+
+    const prev = focusRef.current
+    const programs = getPrograms(opts, prev.channelIndex)
+    if (programs.length === 0) return
+    const correctedIdx = findProgramAtTime(programs, prev.timeCursor)
+    if (correctedIdx !== prev.programIndex) {
+      updateFocus({ ...prev, programIndex: correctedIdx })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [channels.length > 0])
+  }, [options.channels.length > 0, options.programsByChannel])
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return
-      const chans = channelsRef.current
-      if (chans.length === 0) return
+      if (e.defaultPrevented || !ARROW_KEYS.has(e.key)) return
+      const opts = optionsRef.current
+      if (opts.channels.length === 0) return
+      e.preventDefault()
 
-      setFocus((prev) => {
-        const programs = getPrograms(prev.channelIndex)
-        let next: FocusState
+      const prev = focusRef.current
+      let next: FocusState
 
-        const PREFETCH_THRESHOLD = 3
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const programs = getPrograms(opts, prev.channelIndex)
+        const goRight = e.key === 'ArrowRight'
+        const nearEdge = goRight
+          ? prev.programIndex >= programs.length - 1 - PREFETCH_THRESHOLD
+          : prev.programIndex <= PREFETCH_THRESHOLD
 
-        switch (e.key) {
-          case 'ArrowLeft': {
-            e.preventDefault()
-            if (prev.programIndex <= PREFETCH_THRESHOLD && canExpandLeftRef.current) {
-              expandLeftRef.current()
-            }
-            if (prev.programIndex === 0) return prev
-            const newIdx = prev.programIndex - 1
-            const p = programs[newIdx]
-            if (!p) return prev
-            next = { channelIndex: prev.channelIndex, programIndex: newIdx, timeCursor: p.start }
-            break
-          }
-          case 'ArrowRight': {
-            e.preventDefault()
-            if (prev.programIndex >= programs.length - 1 - PREFETCH_THRESHOLD && canExpandRightRef.current) {
-              expandRightRef.current()
-            }
-            if (prev.programIndex >= programs.length - 1) return prev
-            const newIdx = prev.programIndex + 1
-            const p = programs[newIdx]
-            if (!p) return prev
-            next = { channelIndex: prev.channelIndex, programIndex: newIdx, timeCursor: p.start }
-            break
-          }
-          case 'ArrowUp': {
-            e.preventDefault()
-            const newCh = Math.max(0, prev.channelIndex - 1)
-            if (newCh === prev.channelIndex) return prev
-            const newPrograms = getPrograms(newCh)
-            const pIdx = findProgramAtTime(newPrograms, prev.timeCursor)
-            next = { channelIndex: newCh, programIndex: pIdx, timeCursor: prev.timeCursor }
-            break
-          }
-          case 'ArrowDown': {
-            e.preventDefault()
-            const newCh = Math.min(chans.length - 1, prev.channelIndex + 1)
-            if (newCh === prev.channelIndex) return prev
-            const newPrograms = getPrograms(newCh)
-            const pIdx = findProgramAtTime(newPrograms, prev.timeCursor)
-            next = { channelIndex: newCh, programIndex: pIdx, timeCursor: prev.timeCursor }
-            break
-          }
-          default:
-            return prev
+        if (nearEdge && (goRight ? opts.canExpandRight : opts.canExpandLeft)) {
+          ;(goRight ? opts.onExpandRight : opts.onExpandLeft)()
         }
 
-        const targetProgram = getPrograms(next.channelIndex)[next.programIndex]
-        if (targetProgram) {
-          onScrollRef.current({ channelIndex: next.channelIndex, program: targetProgram })
-        }
-        return next
-      })
+        const newIdx = prev.programIndex + (goRight ? 1 : -1)
+        if (newIdx < 0 || newIdx >= programs.length || !programs[newIdx]) return
+
+        next = { channelIndex: prev.channelIndex, programIndex: newIdx, timeCursor: programs[newIdx].start }
+      } else {
+        const newCh = e.key === 'ArrowDown'
+          ? Math.min(opts.channels.length - 1, prev.channelIndex + 1)
+          : Math.max(0, prev.channelIndex - 1)
+        if (newCh === prev.channelIndex) return
+
+        const newPrograms = getPrograms(opts, newCh)
+        const pIdx = findProgramAtTime(newPrograms, prev.timeCursor)
+        next = { channelIndex: newCh, programIndex: pIdx, timeCursor: prev.timeCursor }
+      }
+
+      updateFocus(next)
+      const program = getPrograms(opts, next.channelIndex)[next.programIndex]
+      if (program) opts.onScroll({ channelIndex: next.channelIndex, program })
     }
+
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [getPrograms])
+  }, [])
 
   return { focus }
 }

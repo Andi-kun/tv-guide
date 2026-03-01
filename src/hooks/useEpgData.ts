@@ -1,9 +1,8 @@
 import { fetchEpg, type EPGData, type Program } from "@/api/epg";
 import { getHourAlignedTimestamp, ONE_HOUR_MS } from "@/lib/time";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-const INITIAL_HOURS = 6;
 const PREFETCH_HOURS = 3;
 
 // ── Helpers ──────────────────────────────────────────────────────────
@@ -54,24 +53,26 @@ function mergeSlices(slices: EPGData[]): Record<string, Program[]> {
 
 // ── Hook ─────────────────────────────────────────────────────────────
 
-export function useEpgData(initialTimestamp: number) {
-  const timeBoundaries = useMemo(getTimeBoundaries, []);
+export function useEpgData(initialTimestamp: number, initialHours: number) {
+  const { start: boundaryStart, end: boundaryEnd } = useMemo(getTimeBoundaries, []);
   const queryClient = useQueryClient();
 
-  const clampStart = (ts: number) => Math.max(timeBoundaries.start, ts);
-  const clampEnd = (ts: number) => Math.min(timeBoundaries.end, ts);
-
-  // Current loaded window (grows as the user navigates)
   const anchor = getHourAlignedTimestamp(initialTimestamp);
-  const [windowStart, setWindowStart] = useState(clampStart(anchor));
+  const [windowStart, setWindowStart] = useState(
+    Math.max(boundaryStart, anchor),
+  );
   const [windowEnd, setWindowEnd] = useState(
-    clampEnd(anchor + INITIAL_HOURS * ONE_HOUR_MS),
+    Math.min(boundaryEnd, anchor + initialHours * ONE_HOUR_MS),
   );
 
-  const canExpandLeft = windowStart > timeBoundaries.start;
-  const canExpandRight = windowEnd < timeBoundaries.end;
+  const canExpandLeft = windowStart > boundaryStart;
+  const canExpandRight = windowEnd < boundaryEnd;
 
-  // ── Prefetch adjacent hours on mount ──
+  const windowStartRef = useRef(windowStart);
+  windowStartRef.current = windowStart;
+  const windowEndRef = useRef(windowEnd);
+  windowEndRef.current = windowEnd;
+
   const prefetchRange = useCallback(
     (from: number, to: number) => {
       for (const ts of buildHourStamps(from, to)) {
@@ -87,34 +88,31 @@ export function useEpgData(initialTimestamp: number) {
 
   useEffect(() => {
     prefetchRange(
-      clampStart(windowStart - PREFETCH_HOURS * ONE_HOUR_MS),
+      Math.max(boundaryStart, windowStart - PREFETCH_HOURS * ONE_HOUR_MS),
       windowStart,
     );
     prefetchRange(
       windowEnd,
-      clampEnd(windowEnd + PREFETCH_HOURS * ONE_HOUR_MS),
+      Math.min(boundaryEnd, windowEnd + PREFETCH_HOURS * ONE_HOUR_MS),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ── Expand window (called when user approaches the edge) ──
   const expandLeft = useCallback(() => {
-    setWindowStart((prev) => {
-      const next = clampStart(prev - PREFETCH_HOURS * ONE_HOUR_MS);
-      if (next === prev) return prev;
-      prefetchRange(next, prev);
-      return next;
-    });
-  }, [prefetchRange, timeBoundaries.start]);
+    const prev = windowStartRef.current;
+    const next = Math.max(boundaryStart, prev - PREFETCH_HOURS * ONE_HOUR_MS);
+    if (next === prev) return;
+    prefetchRange(next, prev);
+    setWindowStart(next);
+  }, [prefetchRange, boundaryStart]);
 
   const expandRight = useCallback(() => {
-    setWindowEnd((prev) => {
-      const next = clampEnd(prev + PREFETCH_HOURS * ONE_HOUR_MS);
-      if (next === prev) return prev;
-      prefetchRange(prev, next);
-      return next;
-    });
-  }, [prefetchRange, timeBoundaries.end]);
+    const prev = windowEndRef.current;
+    const next = Math.min(boundaryEnd, prev + PREFETCH_HOURS * ONE_HOUR_MS);
+    if (next === prev) return;
+    prefetchRange(prev, next);
+    setWindowEnd(next);
+  }, [prefetchRange, boundaryEnd]);
 
   // ── Fetch all hours in the current window ──
   const hourStamps = useMemo(
@@ -146,7 +144,7 @@ export function useEpgData(initialTimestamp: number) {
     const channels = Object.keys(merged).sort((a, b) => Number(a) - Number(b));
     return { programsByChannel: merged, channels };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadedSlices.length, windowStart, windowEnd, timeBoundaries]);
+  }, [loadedSlices.length, windowStart, windowEnd]);
 
   const timeRange = useMemo(
     () => ({ start: windowStart, end: windowEnd }),

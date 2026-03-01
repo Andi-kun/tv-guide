@@ -1,14 +1,12 @@
+import { memo } from 'react'
 import type { ProgramBlockProps } from './types'
 
-export function ProgramBlock({
+export const ProgramBlock = memo(function ProgramBlock({
   program,
-  timeRangeStart,
-  timeRangeEnd,
+  leftPercent,
+  widthPercent,
   isFocused,
 }: ProgramBlockProps) {
-  const rangeMs = timeRangeEnd - timeRangeStart
-  const left = ((program.start - timeRangeStart) / rangeMs) * 100
-  const width = ((program.end - program.start) / rangeMs) * 100
   return (
     <div
       className={`absolute top-1 bottom-1 rounded px-2 flex items-center overflow-hidden ${
@@ -17,12 +15,12 @@ export function ProgramBlock({
           : 'bg-slate-700 hover:bg-slate-600'
       }`}
       style={{
-        left: `calc(${left}% + 2px)`,
-        width: `calc(${width}% - 4px)`,
+        left: `calc(${leftPercent}% + 2px)`,
+        width: `calc(${widthPercent}% - 4px)`,
         minWidth: 2,
       }}
     >
       <span className="truncate text-sm">{program.title}</span>
     </div>
   )
-}
+})

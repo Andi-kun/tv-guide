@@ -1,40 +1,36 @@
-import type { Program } from '@/api/epg'
-import type { FocusState } from '@/hooks/useGridFocus'
+import type { Program } from "@/api/epg";
 
-export type { FocusState }
-
-/** Time range in milliseconds */
-export type TimeRange = {
-  start: number
-  end: number
-}
-
-/** Props for ProgramBlock */
 export type ProgramBlockProps = {
-  program: Program
-  timeRangeStart: number
-  timeRangeEnd: number
-  isFocused: boolean
-}
+  program: Program;
+  leftPercent: number;
+  widthPercent: number;
+  isFocused: boolean;
+};
 
-/** Props for TimelineRow */
+export type VisibleRange = {
+  startPx: number;
+  endPx: number;
+};
+
 export type TimelineRowProps = {
-  channelId: string
-  channelIndex: number
-  programs: Program[]
-  timeRangeStart: number
-  timeRangeEnd: number
-  timeSlotCount: number
-  focusState: FocusState
-}
+  channelId: string;
+  programs: Program[];
+  timeRangeStart: number;
+  timeRangeEnd: number;
+  totalTimeWidth: number;
+  isFocusedRow: boolean;
+  focusedProgramIndex: number;
+  visibleRange: VisibleRange;
+  clampLeft: boolean;
+  clampRight: boolean;
+};
 
-/** Props for TimeHeader */
 export type TimeHeaderProps = {
-  timeSlots: number[]
-  timeSlotCount: number
-}
+  timeSlots: number[];
+  visibleRange: VisibleRange;
+};
 
 /** Props for CurrentTimeLine */
 export type CurrentTimeLineProps = {
-  left: number
-}
+  left: number;
+};

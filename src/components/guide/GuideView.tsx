@@ -1,18 +1,38 @@
-import { CHANNEL_COLUMN_WIDTH, ROW_HEIGHT, SLOT_WIDTH } from "@/constants";
+import {
+  CHANNEL_COLUMN_WIDTH,
+  HEADER_HEIGHT,
+  ROW_HEIGHT,
+  SLOT_DURATION_MS,
+  SLOT_WIDTH,
+} from "@/constants";
 import { useEpgData } from "@/hooks/useEpgData";
 import { useGridFocus, type ScrollTarget } from "@/hooks/useGridFocus";
-import { getStartOfCurrentHour } from "@/lib/time";
+import { getStartOfCurrentHour, ONE_HOUR_MS } from "@/lib/time";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CurrentTimeLine } from "./CurrentTimeLine";
 import { TimeHeader } from "./TimeHeader";
 import { TimelineRow } from "./TimelineRow";
-import { getTimeSlots } from "./utils";
+import type { VisibleRange } from "./types";
 
-const HEADER_HEIGHT = 40;
+function getTimeSlots(start: number, end: number): number[] {
+  const slots: number[] = [];
+  for (let t = start; t < end; t += SLOT_DURATION_MS) {
+    slots.push(t);
+  }
+  return slots;
+}
+
+function computeInitialHours(): number {
+  const availableWidth = window.innerWidth - CHANNEL_COLUMN_WIDTH;
+  const visibleSlots = availableWidth / SLOT_WIDTH;
+  const visibleMs = visibleSlots * SLOT_DURATION_MS;
+  return Math.ceil(visibleMs / ONE_HOUR_MS) + 1;
+}
 
 export default function GuideView() {
   const initialTs = useMemo(() => getStartOfCurrentHour(), []);
+  const initialHours = useMemo(computeInitialHours, []);
   const {
     programsByChannel,
     channels,
@@ -23,63 +43,78 @@ export default function GuideView() {
     expandRight,
     canExpandLeft,
     canExpandRight,
-  } = useEpgData(initialTs);
+  } = useEpgData(initialTs, initialHours);
   const parentRef = useRef<HTMLDivElement>(null);
   const timeSlots = useMemo(
     () => getTimeSlots(timeRange.start, timeRange.end),
     [timeRange.start, timeRange.end],
   );
-  const timeSlotCount = timeSlots.length;
-  const totalTimeWidth = timeSlotCount * SLOT_WIDTH;
+  const totalTimeWidth = timeSlots.length * SLOT_WIDTH;
 
   const rowVirtualizer = useVirtualizer({
-    count: 1 + channels.length,
+    count: channels.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: (index) => (index === 0 ? HEADER_HEIGHT : ROW_HEIGHT),
+    estimateSize: () => ROW_HEIGHT,
     overscan: 5,
   });
 
+  const [visibleRange, setVisibleRange] = useState<VisibleRange>({
+    startPx: 0,
+    endPx: window.innerWidth,
+  });
+
+  const handleScroll = useCallback(() => {
+    if (!parentRef.current) return;
+    const el = parentRef.current;
+    setVisibleRange({
+      startPx: el.scrollLeft,
+      endPx: el.scrollLeft + el.clientWidth - CHANNEL_COLUMN_WIDTH,
+    });
+  }, []);
+
   const scrollToTarget = (target: ScrollTarget) => {
     if (!parentRef.current) return;
-    rowVirtualizer.scrollToIndex(target.channelIndex + 1, { align: "auto" });
+    const container = parentRef.current;
+
+    const rowTop = HEADER_HEIGHT + target.channelIndex * ROW_HEIGHT;
+    const rowBottom = rowTop + ROW_HEIGHT;
+    const visibleTop = container.scrollTop + HEADER_HEIGHT;
+    const visibleBottom = container.scrollTop + container.clientHeight;
+
+    if (rowTop < visibleTop) {
+      container.scrollTop = rowTop - HEADER_HEIGHT;
+    } else if (rowBottom > visibleBottom) {
+      container.scrollTop = rowBottom - container.clientHeight;
+    }
 
     const rangeMs = timeRange.end - timeRange.start;
     const programLeftPx =
       ((target.program.start - timeRange.start) / rangeMs) * totalTimeWidth;
     const programRightPx =
       ((target.program.end - timeRange.start) / rangeMs) * totalTimeWidth;
-
-    const container = parentRef.current;
-    const visibleWidth = container.clientWidth - CHANNEL_COLUMN_WIDTH;
+    const viewportWidth = container.clientWidth - CHANNEL_COLUMN_WIDTH;
 
     if (programLeftPx < container.scrollLeft) {
       container.scrollLeft = programLeftPx;
-    } else if (programRightPx > container.scrollLeft + visibleWidth) {
-      container.scrollLeft = programRightPx - visibleWidth;
+    } else if (programRightPx > container.scrollLeft + viewportWidth) {
+      container.scrollLeft = programRightPx - viewportWidth;
     }
   };
 
-  const { focus } = useGridFocus(
+  const { focus } = useGridFocus({
     channels,
     programsByChannel,
-    scrollToTarget,
-    expandLeft,
-    expandRight,
+    onScroll: scrollToTarget,
+    onExpandLeft: expandLeft,
+    onExpandRight: expandRight,
     canExpandLeft,
     canExpandRight,
-  );
+  });
 
   useEffect(() => {
-    const el = parentRef.current;
-    if (!el) return;
-    el.focus();
-    const block = (e: Event) => e.preventDefault();
-    el.addEventListener('wheel', block, { passive: false });
-    el.addEventListener('touchmove', block, { passive: false });
-    return () => {
-      el.removeEventListener('wheel', block);
-      el.removeEventListener('touchmove', block);
-    };
+    if (channels.length > 0) {
+      parentRef.current?.focus();
+    }
   }, [channels.length]);
 
   if (isLoading) {
@@ -110,10 +145,16 @@ export default function GuideView() {
     <div className="h-screen flex flex-col">
       <div
         ref={parentRef}
-        className="flex-1 overflow-auto outline-none focus:ring-2 focus:ring-primary/50 focus:ring-inset no-scrollbar"
+        className="flex-1 min-h-0 overflow-hidden outline-none focus:ring-2 focus:ring-primary/50 focus:ring-inset"
         tabIndex={0}
-        style={{ minHeight: 0 }}
+        onScroll={handleScroll}
       >
+        <div
+          className="sticky top-0 z-40 border-b border-slate-700 bg-slate-800"
+          style={{ width: totalWidth, height: HEADER_HEIGHT }}
+        >
+          <TimeHeader timeSlots={timeSlots} visibleRange={visibleRange} />
+        </div>
         <div
           style={{
             height: `${rowVirtualizer.getTotalSize()}px`,
@@ -125,28 +166,7 @@ export default function GuideView() {
             <CurrentTimeLine left={currentTimeLineLeft} />
           )}
           {rowVirtualizer.getVirtualItems().map((virtualRow) => {
-            if (virtualRow.index === 0) {
-              return (
-                <div
-                  key={virtualRow.key}
-                  style={{
-                    position: "absolute",
-                    top: 0,
-                    left: 0,
-                    width: totalWidth,
-                    height: `${virtualRow.size}px`,
-                    transform: `translateY(${virtualRow.start}px)`,
-                  }}
-                  className="flex shrink-0 border-b border-slate-700 bg-slate-800"
-                >
-                  <TimeHeader
-                    timeSlots={timeSlots}
-                    timeSlotCount={timeSlotCount}
-                  />
-                </div>
-              );
-            }
-            const channelIndex = virtualRow.index - 1;
+            const channelIndex = virtualRow.index;
             const channelId = channels[channelIndex];
             const programs = programsByChannel[channelId] ?? [];
             return (
@@ -163,12 +183,19 @@ export default function GuideView() {
               >
                 <TimelineRow
                   channelId={channelId}
-                  channelIndex={channelIndex}
                   programs={programs}
                   timeRangeStart={timeRange.start}
                   timeRangeEnd={timeRange.end}
-                  timeSlotCount={timeSlotCount}
-                  focusState={focus}
+                  totalTimeWidth={totalTimeWidth}
+                  isFocusedRow={focus.channelIndex === channelIndex}
+                  focusedProgramIndex={
+                    focus.channelIndex === channelIndex
+                      ? focus.programIndex
+                      : -1
+                  }
+                  visibleRange={visibleRange}
+                  clampLeft={!canExpandLeft}
+                  clampRight={!canExpandRight}
                 />
               </div>
             );
